@@ -14,7 +14,7 @@
 	import KanjiTrace from './KanjiTrace.svelte';
 	import KanaHint from './KanaHint.svelte';
 	import { toast } from '../client/toast.svelte.ts';
-	import { writingGrade } from '../strokes.ts';
+	import { QUALITY, writingGrade } from '../strokes.ts';
 	import { recognize, speechRecognitionSupported } from '../client/voice.ts';
 	import { speakMixed, stopSpeaking } from '../client/tts.ts';
 
@@ -43,6 +43,8 @@
 	});
 
 	let answer = $state('');
+	/** Escritura: calidad del dibujo (0-100), la última terminada. */
+	let traceQuality = $state(100);
 	let result: GradeResult | null = $state(null);
 	/** Cómo se respondió la tarjeta actual (opciones: la nota no pasa de «Bien»). */
 	let answeredVia: AnswerVia = $state('typed');
@@ -463,7 +465,7 @@
 		}
 		if (e.key === 'Enter') {
 			e.preventDefault();
-			if (current.answerMode === 'trace') next(result.correct ? writingGrade(Number(answer)).grade : undefined);
+			if (current.answerMode === 'trace') next(result.correct ? writingGrade(Number(answer), traceQuality).grade : undefined);
 			else next(result.correct ? 3 : undefined);
 		} else if (result.correct && ['1', '2', '3'].includes(e.key)) {
 			if (e.key === '3' && answeredVia === 'choice') return;
@@ -568,9 +570,12 @@
 				<KanjiTrace
 					char={current.itemKey}
 					guided={false}
+					keepMistakes
 					onfinish={(r) => {
 						if (result) return;
-						answer = String(r.mistakes);
+						// Pedir la pista de un trazo cuenta como fallarlo.
+						answer = String(r.mistakes + r.hints);
+						traceQuality = r.quality;
 						void check();
 					}}
 				/>
@@ -582,7 +587,9 @@
 			<div class="verdict" class:ok={result.correct} class:bad={!result.correct}>
 				<span>{result.correct ? '✓' : '✗'}</span>
 				{#if current.answerMode === 'trace'}
-					<span>{Number(answer) ? `${answer} trazo(s) fallado(s)` : 'Sin fallos'}</span>
+					<span>
+						{Number(answer) ? `${answer} fallo(s) o pista(s)` : 'Sin fallos'} · calidad {traceQuality} %{result.correct && !Number(answer) && traceQuality < QUALITY.fair ? ' → «Difícil»' : ''}
+					</span>
 				{:else if result.gaveUp || !answer}
 					<span>No sé</span>
 				{:else}
@@ -595,8 +602,8 @@
 			<!-- Una fila, de menos a más (como los atajos 1-2-3), abajo, donde estaba la barra. -->
 			<div class="acts">
 				{#if current.answerMode === 'trace'}
-					<!-- La nota sale de los fallos de trazo: 0 = Bien, 1-2 = Difícil, 3+ = otra vez. -->
-					<button class="act go" onclick={() => next(result?.correct ? writingGrade(Number(answer)).grade : undefined)} disabled={busy}>Continuar <kbd>↵</kbd></button>
+					<!-- La nota sale de los fallos y pistas (0 = Bien, 1-2 = Difícil, 3+ = otra vez) y de la calidad (floja = Difícil). -->
+					<button class="act go" onclick={() => next(result?.correct ? writingGrade(Number(answer), traceQuality).grade : undefined)} disabled={busy}>Continuar <kbd>↵</kbd></button>
 				{:else if result.correct}
 					<button class="act" onclick={() => next(2)} disabled={busy}>Difícil <kbd>1</kbd></button>
 					<button class="act good" onclick={() => next(3)} disabled={busy}>Bien <kbd>2/↵</kbd></button>
@@ -817,6 +824,10 @@
 		display: flex;
 		flex-direction: column;
 		gap: 0.8rem;
+	}
+	/* Escritura (sin alto fijo): la explicación mantiene su alto y la página hace scroll; si cede, queda bajo el lienzo. */
+	.session:not(.fit) .middle {
+		flex: 0 0 auto;
 	}
 	.fit .middle {
 		overflow-y: auto;

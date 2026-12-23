@@ -3,7 +3,7 @@
 	// Modos: «guiado» (silueta de fondo) o «de memoria». Un trazo correcto se sustituye por su forma limpia; tras 2 fallos
 	// en el mismo trazo se muestra la pista animada. Ver docs/kanji-writing.md.
 	import { onMount } from 'svelte';
-	import { bestMatch, fitFrame, matchStroke, NOTE_ES, parseKanjiVG, pathPoints, REASON_ES, toTemplate, type Pt, type Strictness } from '../strokes.ts';
+	import { bestMatch, drawingQuality, fitFrame, FLAW_ES, matchStroke, NOTE_ES, parseKanjiVG, pathPoints, QUALITY, qualityLabel, REASON_ES, toTemplate, type Pt, type Quality, type Strictness } from '../strokes.ts';
 	import { prefs } from '../client/state.svelte.ts';
 	import { toast } from '../client/toast.svelte.ts';
 
@@ -11,13 +11,16 @@
 		char,
 		guided = true,
 		size = 280,
+		keepMistakes = false,
 		onfinish
 	}: {
 		char: string;
 		guided?: boolean;
 		size?: number;
-		/** Al completar todos los trazos: fallos totales y trazos. */
-		onfinish?: (r: { mistakes: number; strokes: number }) => void;
+		/** Repasos: «Otra vez» borra el dibujo, pero no los fallos ni las pistas. */
+		keepMistakes?: boolean;
+		/** Al completar todos los trazos: trazos fallados, trazos con pista pedida y calidad del dibujo (0-100). */
+		onfinish?: (r: { mistakes: number; hints: number; strokes: number; quality: number }) => void;
 	} = $props();
 
 	let paths: string[] = $state([]);
@@ -34,6 +37,21 @@
 	let finished = $state(false);
 	/** Trazos ya aceptados (lo dibujado y su plantilla): fijan tu escala y posición. */
 	let accepted: { drawn: Pt[]; expected: Pt[] }[] = [];
+	/** Trazos en los que se pidió la pista (una vez cada uno). */
+	let hinted: number[] = $state([]);
+	/** Al terminar: la nota y tu dibujo, llevado al marco de la plantilla para verlo encima. */
+	let quality: Quality | null = $state(null);
+	let mine: Pt[][] = $state([]);
+	/** El trazo que más conviene mejorar (ninguno si todos están bien). */
+	const worst = $derived.by(() => {
+		if (!quality) return -1;
+		const scores = quality.strokes.map((q) => q.score);
+		const min = Math.min(...scores);
+		return min < QUALITY.perfect ? scores.indexOf(min) : -1;
+	});
+	const tally = $derived(
+		[mistakes && `${mistakes} fallo${mistakes === 1 ? '' : 's'}`, hinted.length && `${hinted.length} pista${hinted.length === 1 ? '' : 's'}`].filter(Boolean).join(' y ')
+	);
 	const level: Strictness = $derived(prefs.writingStrictness);
 
 	const LEVELS: { id: Strictness; label: string; title: string }[] = [
@@ -66,21 +84,31 @@
 			if (!res.ok) throw new Error('Sin datos de trazos para este carácter.');
 			paths = parseKanjiVG(await res.text());
 			expected = paths.map((d) => pathPoints(d));
-			reset();
+			reset(true);
 		} catch (e) {
 			error = e instanceof Error ? e.message : String(e);
 		}
 	}
 
-	export function reset() {
+	export function reset(all = !keepMistakes) {
 		accepted = [];
 		doneCount = 0;
-		mistakes = 0;
+		if (all) {
+			mistakes = 0;
+			hinted = [];
+		}
+		quality = null;
+		mine = [];
 		failsHere = 0;
 		msg = '';
 		hint = false;
 		finished = false;
 		drawing = [];
+	}
+
+	function askHint() {
+		hint = true;
+		if (!hinted.includes(doneCount)) hinted = [...hinted, doneCount];
 	}
 
 	function toBox(e: PointerEvent): Pt {
@@ -117,8 +145,11 @@
 			msg = v.note ? NOTE_ES[v.note] : '';
 			if (doneCount === paths.length) {
 				finished = true;
-				msg = mistakes ? `Completo, con ${mistakes} fallo${mistakes === 1 ? '' : 's'}.` : '¡Perfecto! ✓';
-				onfinish?.({ mistakes, strokes: paths.length });
+				msg = '';
+				const q = drawingQuality(accepted, level);
+				quality = q;
+				mine = accepted.map((p) => toTemplate(p.drawn, q.frame));
+				onfinish?.({ mistakes, hints: hinted.length, strokes: paths.length, quality: q.score });
 			}
 			return;
 		}
@@ -154,10 +185,16 @@
 			<!-- Cuadrícula de práctica (cruz punteada) -->
 			<line x1="54.5" y1="0" x2="54.5" y2="109" class="grid" />
 			<line x1="0" y1="54.5" x2="109" y2="54.5" class="grid" />
-			{#if guided}
+			{#if guided && !quality}
 				{#each paths as d, i (i)}<path {d} class="ghost" />{/each}
 			{/if}
-			{#each paths.slice(0, doneCount) as d, i (i)}<path {d} class="done" />{/each}
+			{#if quality}
+				<!-- Terminado: el modelo debajo y tu dibujo encima, con el trazo por mejorar resaltado. -->
+				{#each paths as d, i (i)}<path {d} class="model" />{/each}
+				{#each mine as pts, i (i)}<path d={toD(pts)} class="mine" class:worst={i === worst} />{/each}
+			{:else}
+				{#each paths.slice(0, doneCount) as d, i (i)}<path {d} class="done" />{/each}
+			{/if}
 			{#if hint && paths[doneCount]}
 				{#key failsHere}<path d={paths[doneCount]} class="hint" pathLength="1" />{/key}
 			{/if}
@@ -165,13 +202,23 @@
 		</svg>
 		<div class="row small status">
 			<span>{doneCount} / {paths.length} trazos</span>
-			{#if msg}<span class:warn-text={!finished} class:ok-text={finished}>{msg}</span>{/if}
+			{#if msg}<span class="warn-text">{msg}</span>{/if}
 			<span class="grow"></span>
 			{#if !finished && doneCount < paths.length}
-				<button class="small tool" onclick={() => (hint = true)} title="Ver cómo va el siguiente trazo">💡 Pista</button>
+				<button class="small tool" onclick={askHint} title="Ver cómo va el siguiente trazo (cuenta como pista)">💡 Pista</button>
 			{/if}
-			<button class="small tool" onclick={reset} title="Borrar y empezar de nuevo">↺ Otra vez</button>
+			<button class="small tool" onclick={() => reset()} title={keepMistakes ? 'Borrar el dibujo (los fallos se mantienen)' : 'Borrar y empezar de nuevo'}>↺ Otra vez</button>
 		</div>
+		{#if quality}
+			<div class="quality small" role="status">
+				<strong class:ok-text={quality.score >= QUALITY.good} class:warn-text={quality.score < QUALITY.fair}>
+					{qualityLabel(quality.score, !tally)} · {quality.score} %
+				</strong>
+				{#if tally}<span>Con {tally}.</span>{/if}
+				{#if worst >= 0}<span>A mejorar: trazo {worst + 1}, {FLAW_ES[quality.strokes[worst].flaw]}.</span>{/if}
+				<span class="dim">Tu dibujo, sobre el modelo en gris.</span>
+			</div>
+		{/if}
 		<div class="levels small" role="radiogroup" aria-label="Exigencia al corregir">
 			<span class="dim">Exigencia</span>
 			<div class="seg">
@@ -221,6 +268,29 @@
 	.done {
 		stroke: var(--text);
 		stroke-width: 3.5;
+	}
+	.model {
+		stroke: var(--text-3);
+		opacity: 0.45;
+		stroke-width: 5;
+	}
+	.mine {
+		stroke: var(--text);
+		stroke-width: 2.2;
+	}
+	.mine.worst {
+		stroke: var(--warn);
+	}
+	.quality {
+		width: 100%;
+		max-width: 340px;
+		display: flex;
+		flex-wrap: wrap;
+		gap: 0.1rem 0.5rem;
+	}
+	.quality strong {
+		width: 100%;
+		font-size: 1rem;
 	}
 	.ink {
 		stroke: var(--accent);

@@ -198,11 +198,11 @@ const meanDist = (a: Pt[], b: Pt[]) => a.reduce((s, p, i) => s + Math.hypot(p.x 
 
 export type StrokeVerdict =
 	| { ok: true; score: number; /** Aceptado, pero algo corrido o aproximado (aviso suave). */ note?: 'shifted' | 'rough' }
-	| { ok: false; reason: 'direction' | 'shape' | 'position' | 'tiny'; score: number };
+	| { ok: false; reason: 'direction' | 'shape' | 'position' | 'tiny' | 'angle' | 'length'; score: number };
 
 /**
  * Exigencia de la corrección (ajuste `writingStrictness`):
- * - `strict`: posición absoluta en la plantilla (la de siempre).
+ * - `strict`: posición absoluta en la plantilla, y además inclinación, giros y largo parecidos.
  * - `normal`: compara contra la escala y posición de tu propio dibujo (ver `fitFrame`); desvíos leves no cuentan.
  * - `relaxed`: forma aproximada; solo cuentan de verdad la dirección y el orden.
  */
@@ -211,12 +211,15 @@ export type Strictness = 'relaxed' | 'normal' | 'strict';
 /**
  * `tol`: multiplica la tolerancia en el sitio. `shape`: la de la forma (comparación centrada, sin posición).
  * `angle`: desvío máximo (grados) de la dirección general del trazo (inicio → final), para no aceptar
- * una raya horizontal donde va una vertical aunque «se parezcan» centradas.
+ * una raya horizontal donde va una vertical aunque «se parezcan» centradas. `len`: proporción mínima de largo
+ * (y su inversa como máxima); 0 = no se mira.
+ * `order` no es un nivel: es la comparación amplia de `bestMatch` («ese trazo va después»).
  */
-const LEVEL: Record<Strictness, { tol: number; startEnd: number; acceptShift: number; shape: number; angle: number; bend: number }> = {
-	strict: { tol: 1, startEnd: 1.6, acceptShift: 0, shape: 1, angle: 180, bend: 180 },
-	normal: { tol: 1.2, startEnd: 1.9, acceptShift: 2.2, shape: 1, angle: 40, bend: 26 },
-	relaxed: { tol: 1.5, startEnd: 2.4, acceptShift: Infinity, shape: 1.3, angle: 55, bend: 31 }
+const LEVEL: Record<Strictness | 'order', { tol: number; startEnd: number; acceptShift: number; shape: number; angle: number; bend: number; len: number }> = {
+	strict: { tol: 1, startEnd: 1.6, acceptShift: 0, shape: 1, angle: 25, bend: 26, len: 0.65 },
+	normal: { tol: 1.2, startEnd: 1.9, acceptShift: 2.2, shape: 1, angle: 40, bend: 26, len: 0 },
+	relaxed: { tol: 1.5, startEnd: 2.4, acceptShift: Infinity, shape: 1.3, angle: 55, bend: 31, len: 0 },
+	order: { tol: 1, startEnd: 1.6, acceptShift: 0, shape: 1, angle: 180, bend: 180, len: 0 }
 };
 
 /**
@@ -256,7 +259,7 @@ const centered = (p: Pt[]) => {
  * ¿El trazo dibujado (en coordenadas de la caja 109×109) es el esperado?
  * Tolerancia según la longitud del trazo esperado: los cortos (点) piden menos precisión absoluta.
  */
-export function matchStroke(drawn: Pt[], expected: Pt[], level: Strictness = 'strict'): StrokeVerdict {
+export function matchStroke(drawn: Pt[], expected: Pt[], level: Strictness | 'order' = 'strict'): StrokeVerdict {
 	const L = LEVEL[level];
 	const expLen = length(expected);
 	const drawnLen = length(drawn);
@@ -268,10 +271,11 @@ export function matchStroke(drawn: Pt[], expected: Pt[], level: Strictness = 'st
 	const rev = meanDist([...a].reverse(), b);
 	const startEnd = Math.max(Math.hypot(a[0].x - b[0].x, a[0].y - b[0].y), Math.hypot(a.at(-1)!.x - b.at(-1)!.x, a.at(-1)!.y - b.at(-1)!.y));
 	const angle = angleDiff(a, b);
-	// Orientación general y giros parecidos (fuera de «estricta», que ya exige el sitio exacto).
-	const aligned = angle <= L.angle && (level === 'strict' || expLen < 12 || bendDiff(a, b) <= L.bend);
-	if (fwd <= tol && startEnd <= tol * L.startEnd && aligned)
-		return { ok: true, score: fwd, note: level !== 'strict' && fwd > tol / L.tol ? 'rough' : undefined };
+	// Orientación general y giros parecidos.
+	const aligned = angle <= L.angle && (expLen < 12 || bendDiff(a, b) <= L.bend);
+	const ratio = drawnLen / expLen;
+	const sized = !L.len || expLen < 12 || (ratio >= L.len && ratio <= 1 / L.len);
+	if (fwd <= tol && startEnd <= tol * L.startEnd && aligned && sized) return { ok: true, score: fwd, note: fwd > tol / L.tol ? 'rough' : undefined };
 	// La dirección cuenta en todos los niveles: es lo que se aprende al escribir.
 	const ca = centered(a);
 	const cb = centered(b);
@@ -280,6 +284,9 @@ export function matchStroke(drawn: Pt[], expected: Pt[], level: Strictness = 'st
 	const shapeRev = meanDist([...ca].reverse(), cb);
 	if ((rev <= tol && rev < fwd) || (shapeRev <= shapeTol && shapeRev < shapeFwd && shapeFwd > shapeTol) || angle >= 180 - L.angle)
 		return { ok: false, reason: 'direction', score: fwd };
+	// El trazo es ese, pero demasiado inclinado, corto o largo: decirlo en vez de «no es ese».
+	if (shapeFwd <= shapeTol && angle > L.angle && angle < 60) return { ok: false, reason: 'angle', score: fwd };
+	if (shapeFwd <= shapeTol && aligned && !sized) return { ok: false, reason: 'length', score: fwd };
 	// Forma correcta pero desplazada: en normal se acepta si no está muy lejos; en relajada, siempre.
 	if (shapeFwd <= shapeTol && aligned) {
 		const offset = Math.hypot(a[0].x - ca[0].x - (b[0].x - cb[0].x), a[0].y - ca[0].y - (b[0].y - cb[0].y));
@@ -328,7 +335,7 @@ export function bestMatch(drawn: Pt[], candidates: Pt[][]): number {
 	let best = -1;
 	let bestScore = Infinity;
 	candidates.forEach((c, i) => {
-		const v = matchStroke(drawn, c);
+		const v = matchStroke(drawn, c, 'order');
 		if (v.ok && v.score < bestScore) {
 			best = i;
 			bestScore = v.score;
@@ -337,9 +344,106 @@ export function bestMatch(drawn: Pt[], candidates: Pt[][]): number {
 	return best;
 }
 
-/** Calificación del repaso de escritura según los trazos fallados (FSRS: 1 Otra vez · 2 Difícil · 3 Bien). */
-export function writingGrade(mistakes: number): { correct: boolean; grade: 1 | 2 | 3 } {
-	if (mistakes === 0) return { correct: true, grade: 3 };
+/** Qué falla más en un trazo aceptado. */
+export type Flaw = 'angle' | 'short' | 'long' | 'position' | 'curve';
+export type StrokeQuality = { score: number; flaw: Flaw };
+export type Quality = {
+	/** 0-100. */
+	score: number;
+	strokes: StrokeQuality[];
+	/** Marco de tu dibujo, para pintarlo encima del modelo (`toTemplate`). */
+	frame: Frame;
+};
+
+/** 1 hasta `free`, 0 desde `zero`, lineal en medio. */
+const ramp = (x: number, free: number, zero: number) => Math.min(1, Math.max(0, (zero - x) / (zero - free)));
+
+/**
+ * Calidad de un trazo ya en el marco de la plantilla: inclinación, tamaño, sitio y curva por separado
+ * (se quita cada diferencia antes de medir la siguiente, así un trazo solo girado no cuenta también como mal curvado).
+ */
+function strokeQuality(drawn: Pt[], expected: Pt[]): StrokeQuality {
+	const a = resample(drawn);
+	const b = resample(expected);
+	const ca = centered(a);
+	const cb = centered(b);
+	const rms = (p: Pt[]) => Math.sqrt(p.reduce((s, q) => s + q.x * q.x + q.y * q.y, 0) / p.length);
+	const ra = Math.max(rms(ca), 0.1);
+	const rb = Math.max(rms(cb), 0.1);
+	// Giro que mejor superpone los dos trazos (Procrustes): vale también para lazos, donde inicio → final no dice nada.
+	let dot = 0;
+	let cross = 0;
+	ca.forEach((p, i) => {
+		dot += cb[i].x * p.x + cb[i].y * p.y;
+		cross += cb[i].x * p.y - cb[i].y * p.x;
+	});
+	const rot = Math.atan2(cross, dot);
+	const cos = Math.cos(rot);
+	const sin = Math.sin(rot);
+	const k = rb / ra;
+	const undone = ca.map((p) => ({ x: k * (p.x * cos + p.y * sin), y: k * (p.y * cos - p.x * sin) }));
+	const offset = Math.hypot(a[0].x - ca[0].x - (b[0].x - cb[0].x), a[0].y - ca[0].y - (b[0].y - cb[0].y));
+	// En los puntos (点), un milímetro de dedo gira y encoge mucho: margen extra según su tamaño.
+	const angle = ramp(Math.abs(rot) * (180 / Math.PI), 4 + 8 / rb, 30 + 8 / rb);
+	const size = ramp(Math.abs(Math.log((ra + 0.5) / (rb + 0.5))), 0.1, 0.7);
+	const position = ramp(offset, 2, 15);
+	const curve = ramp(meanDist(undone, cb) / (rb + 2), 0.08, 0.5);
+	const parts: [Flaw, number][] = [
+		['angle', angle],
+		[ra < rb ? 'short' : 'long', size],
+		['position', position],
+		['curve', curve]
+	];
+	const worst = parts.reduce((m, p) => (p[1] < m[1] ? p : m));
+	const mean = parts.reduce((s, p) => s + p[1], 0) / parts.length;
+	// El peor aspecto pesa más que la media: un trazo muy torcido no se salva por estar en su sitio.
+	return { score: Math.round(100 * (0.6 * worst[1] + 0.4 * mean)), flaw: worst[0] };
+}
+
+/**
+ * Calidad del dibujo completo (aparte de si cada trazo se aceptó). Fuera de «estricta» se ajusta antes a la plantilla:
+ * escribir pequeño o a un lado no baja la nota, las proporciones sí. Lo peor pesa tanto como la media.
+ * Con un solo trazo, «corto» y «escrito pequeño» son lo mismo: ahí el tamaño casi no cuenta.
+ */
+export function drawingQuality(pairs: { drawn: Pt[]; expected: Pt[] }[], level: Strictness): Quality {
+	const frame: Frame = level === 'strict' ? { scale: 1, dx: 0, dy: 0 } : fitFrame(pairs);
+	const strokes = pairs.map((p) => strokeQuality(toTemplate(p.drawn, frame), p.expected));
+	if (!strokes.length) return { score: 0, strokes, frame };
+	const scores = strokes.map((q) => q.score);
+	const mean = scores.reduce((x, y) => x + y, 0) / scores.length;
+	const min = Math.min(...scores);
+	// Lo peor = el octavo peor (al menos un trazo): entre 29 trazos siempre hay uno regular por azar.
+	const low = scores.toSorted((x, y) => x - y).slice(0, Math.ceil(scores.length / 8));
+	const score = Math.round(0.5 * mean + 0.5 * (low.reduce((x, y) => x + y, 0) / low.length));
+	// En un kanji de muchos trazos, uno claramente malo casi no mueve la media: aun así, no es «Perfecto».
+	return { score: min < QUALITY.good ? Math.min(score, QUALITY.perfect - 1) : score, strokes, frame };
+}
+
+/** Umbrales (%) del veredicto; por debajo de `fair`, el repaso no pasa de «Difícil». */
+export const QUALITY = { perfect: 90, good: 75, fair: 60 };
+
+/** Veredicto en palabras. `clean`: sin trazos fallados ni pistas; sin eso nunca es «Perfecto». */
+export function qualityLabel(score: number, clean: boolean): string {
+	if (score >= QUALITY.perfect && clean) return 'Perfecto';
+	if (score >= QUALITY.good) return 'Bien';
+	if (score >= QUALITY.fair) return 'Aceptable';
+	return 'Reconocible, pero flojo';
+}
+
+export const FLAW_ES: Record<Flaw, string> = {
+	angle: 'inclinación distinta',
+	short: 'algo corto',
+	long: 'algo largo',
+	position: 'fuera de su sitio',
+	curve: 'curva distinta'
+};
+
+/**
+ * Calificación del repaso de escritura (FSRS: 1 Otra vez · 2 Difícil · 3 Bien) según los trazos fallados (las pistas
+ * pedidas cuentan como fallo) y la calidad: la mala letra baja a «Difícil», nunca a «Otra vez» (sí lo recordaste).
+ */
+export function writingGrade(mistakes: number, quality = 100): { correct: boolean; grade: 1 | 2 | 3 } {
+	if (mistakes === 0) return { correct: true, grade: quality < QUALITY.fair ? 2 : 3 };
 	if (mistakes <= 2) return { correct: true, grade: 2 };
 	return { correct: false, grade: 1 };
 }
@@ -350,10 +454,12 @@ export const NOTE_ES: Record<'shifted' | 'rough', string> = {
 	rough: 'Bien (aproximado).'
 };
 
-export const REASON_ES: Record<'direction' | 'shape' | 'position' | 'tiny' | 'order', string> = {
+export const REASON_ES: Record<'direction' | 'shape' | 'position' | 'tiny' | 'angle' | 'length' | 'order', string> = {
 	direction: 'Dirección al revés: empieza por el otro extremo.',
 	shape: 'Ese no es el trazo que toca.',
 	position: 'Bien la forma, pero en otro sitio.',
 	tiny: 'Demasiado corto.',
+	angle: 'Es ese trazo, pero demasiado inclinado.',
+	length: 'Es ese trazo, pero con otro largo.',
 	order: 'Ese trazo existe, pero va después: sigue el orden.'
 };

@@ -31,6 +31,7 @@
 	initDaily();
 	import { refreshAll } from '$app/navigation';
 	import { base } from '#lib/client/base.ts';
+	import { REPO_URL } from '#lib/client/repo.ts';
 
 	let { data, children }: LayoutProps = $props();
 
@@ -242,6 +243,7 @@
 				<a class="aimode" class:off={!showAi} href="/ajustes#ia" title="Cambiar en Ajustes">
 					<span class="icon jp">{showAi ? '智' : '無'}</span>{aiLabel}
 				</a>
+				<a class="aimode" href={REPO_URL} target="_blank" rel="noopener"><span class="icon jp">源</span>Código en GitHub ↗</a>
 				<ThemeToggle />
 			</div>
 		</nav>
@@ -325,6 +327,7 @@
 				<a class="aimode" class:off={!showAi} href="/ajustes#ia" onclick={() => (moreOpen = false)}>
 					<span class="icon jp">{showAi ? '智' : '無'}</span>{aiLabel}
 				</a>
+				<a class="aimode" href={REPO_URL} target="_blank" rel="noopener"><span class="icon jp">源</span>Código en GitHub ↗</a>
 				<ThemeToggle />
 			</div>
 		{/if}

@@ -12,6 +12,7 @@
 	import ConfirmDialog from '#lib/components/ConfirmDialog.svelte';
 	import ModelPicker from '#lib/components/ModelPicker.svelte';
 	import { version } from '$app/env';
+	import { REPO_URL } from '#lib/client/repo.ts';
 	import AppSettings from '#lib/components/AppSettings.svelte';
 	import { DEFAULT_PRESET, PRESETS, presetOf, type ModelPreset } from '#lib/modelPresets.ts';
 	import { ago } from '#lib/client/version.ts';
@@ -484,10 +485,14 @@
 <p class="small dim">
 	Versión de Sensei: <code>{version}</code>{#if builtAt && version !== 'dev'} · publicada {ago(builtAt)}
 		({new Date(builtAt).toLocaleString('es', { dateStyle: 'medium', timeStyle: 'short' })}){/if}. Se actualiza sola al volver a la
-	pestaña.
+	pestaña. <a href={REPO_URL} target="_blank" rel="noopener">Código en GitHub ↗</a>
 </p>
 
 <style>
+	/* Opciones largas: que no ensanchen la página en el móvil (dejaba el panel «Más» fuera de la pantalla). */
+	select {
+		max-width: 100%;
+	}
 	.pick {
 		display: flex;
 		gap: 0.4rem;
@@ -544,11 +549,9 @@
 	}
 	.strict {
 		display: grid;
+		grid-template-columns: minmax(0, 1fr);
 		gap: 0.3rem;
 		margin-left: 1.6rem;
-	}
-	.strict select {
-		max-width: 100%;
 	}
 	.check {
 		display: flex;

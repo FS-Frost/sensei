@@ -4,6 +4,7 @@
 	import SpeakButton from './SpeakButton.svelte';
 	import StatusBadge from './StatusBadge.svelte';
 	import KanjiTrace from './KanjiTrace.svelte';
+	import { QUALITY } from '../strokes.ts';
 	import KanaHint from './KanaHint.svelte';
 
 	let { k, compact = false }: { k: KanjiInfo; compact?: boolean } = $props();
@@ -98,7 +99,7 @@
 							char={k.char}
 							guided={practice === 'guided'}
 							onfinish={(r) => {
-								if (practice === 'guided' && r.mistakes === 0) practiceMsg = '¡Sin fallos! Prueba ahora de memoria.';
+								if (practice === 'guided' && !r.mistakes && !r.hints && r.quality >= QUALITY.good) practiceMsg = 'Bien trazado. Prueba ahora de memoria.';
 								else practiceMsg = '';
 							}}
 						/>

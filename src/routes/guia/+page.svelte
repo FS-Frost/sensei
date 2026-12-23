@@ -1,6 +1,7 @@
 <script lang="ts">
 	import type { PageProps } from './$types';
 	import { aiMode, aiUi } from '#lib/client/ai.svelte.ts';
+	import { QUALITY } from '#lib/strokes.ts';
 	import { CONFUSION_HINT, KANA_SAMPLE_FAILS, KANA_SLOW_MS, MASTERED_DAYS, PLACEMENT_PASS, READABLE_DAYS } from '#lib/algoConstants.ts';
 
 	let { data }: PageProps = $props();
@@ -521,6 +522,12 @@
 				cada una, {data.algo.perBand} kanji al azar. Apruebas una franja con {PLACEMENT_PASS} de {data.algo.perBand}; dos franjas falladas seguidas
 				terminan el test. Todo lo anterior a tu última franja aprobada pasa a repaso, con el primer repaso repartido en 1-14 días: se
 				verifica sin saturarte.
+			</li>
+			<li>
+				<strong>Calidad al escribir.</strong> Aceptar un trazo solo significa que se reconoce. Al terminar, cada uno se compara con el modelo
+				en inclinación, largo, sitio y curva; el % mezcla la media con lo peor. Salvo en «Estricta», escribir pequeño o a un lado no resta.
+				«Perfecto» pide {QUALITY.perfect} % sin fallos ni pistas; desde {QUALITY.good} % es «Bien» y desde {QUALITY.fair} %, «Aceptable». En los repasos, una pista
+				pedida cuenta como fallo y menos de {QUALITY.fair} % deja la nota en «Difícil».
 			</li>
 			<li><strong>Tarjetas que se resisten.</strong> Con {data.algo.leechLapses} fallos ya aprendida, repetirla igual no funciona: Sensei la marca y propone cambiar de estrategia (otra imagen, contrastarla con su parecido, escribirla o apartarla unos días).</li>
 			<li><strong>Confusiones.</strong> Si al fallar respondes justo lo de otro ítem que ya estudias (el significado de otro kanji, el romaji de otro kana), se registra el par. Con {CONFUSION_HINT}+ veces, se propone un ejercicio para separarlos.</li>
