@@ -1,32 +1,32 @@
 {
-  "version": "e0b2864c49b1",
-  "createdAt": "2026-11-05T16:14:47.333Z",
+  "version": "a88eb4dd0be3",
+  "createdAt": "2026-12-23T22:26:40.838Z",
   "variants": {
     "common": {
-      "bytes": 15175680,
-      "gzBytes": 5516799,
+      "bytes": 16850944,
+      "gzBytes": 6167242,
       "parts": [
         {
           "file": "part-000.bin",
-          "bytes": 5516799
+          "bytes": 6167242
         }
       ],
       "kanji": 2600,
-      "vocab": 22650,
-      "sentences": 17653
+      "vocab": 22685,
+      "sentences": 28931
     },
     "full": {
-      "bytes": 91373568,
-      "gzBytes": 31748905,
+      "bytes": 93286400,
+      "gzBytes": 32479115,
       "parts": [
         {
           "file": "part-000.bin",
-          "bytes": 31748905
+          "bytes": 32479115
         }
       ],
       "kanji": 2600,
-      "vocab": 219009,
-      "sentences": 17653
+      "vocab": 219544,
+      "sentences": 28931
     }
   }
 }
